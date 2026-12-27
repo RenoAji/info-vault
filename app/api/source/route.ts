@@ -1,21 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import path from "path";
 import fs from "fs";
+import { randomUUID } from "crypto";
 import prisma from "@/lib/prisma";
+import { requireVault } from "@/lib/auth";
+import { UPLOAD_DIR } from "@/lib/uploads";
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { TextLoader } from "langchain/document_loaders/fs/text";
 import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
 
 import { getOrCreateCollection } from "@/lib/chroma";
 
-const UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
+const EXTENSIONS: Record<string, string> = {
+  "application/pdf": ".pdf",
+  "text/plain": ".txt",
+};
+
 export const GET = async (req: NextRequest) => {
-  const vaultId = req.nextUrl.searchParams.get("vaultId");
+  const { vaultId, denied } = await requireVault(
+    req.nextUrl.searchParams.get("vaultId")
+  );
+  if (denied) return denied;
 
   // Fetch uploaded files from the database
   const sources = await prisma.source.findMany({
     where: {
-      vaultId: vaultId ? parseInt(vaultId) : undefined,
+      vaultId,
     },
   });
 
@@ -24,11 +34,16 @@ export const GET = async (req: NextRequest) => {
 
 export const POST = async (req: NextRequest) => {
   const BATCH_SIZE = 100;
-  const vaultId = req.nextUrl.searchParams.get("vaultId");
+  const { vaultId, denied } = await requireVault(
+    req.nextUrl.searchParams.get("vaultId")
+  );
+  if (denied) return denied;
   const splitter = new RecursiveCharacterTextSplitter({
     chunkSize: 500,
     chunkOverlap: 50,
   });
+
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
   // If user upload text
   if (req.headers.get("content-type") === "application/json") {
@@ -46,7 +61,7 @@ export const POST = async (req: NextRequest) => {
     }
 
     // Save text as a file
-    const fileName = `text_${Date.now()}.txt`;
+    const fileName = `text_${Date.now()}_${randomUUID()}.txt`;
     const filePath = path.resolve(UPLOAD_DIR, fileName);
     fs.writeFileSync(filePath, text);
 
@@ -69,7 +84,7 @@ export const POST = async (req: NextRequest) => {
         ids.push(`text-${Date.now()}-${i + j}`);
         metadatas.push({
           source: filePath,
-          vaultId: vaultId ? parseInt(vaultId) : null, // Ensure vaultId is an integer
+          vaultId,
         });
       }
 
@@ -101,7 +116,7 @@ export const POST = async (req: NextRequest) => {
       data: {
         name: fileName,
         url: filePath,
-        vaultId: vaultId ? parseInt(vaultId) : null, // Ensure vaultId is an integer
+        vaultId,
       },
     });
 
@@ -115,69 +130,41 @@ export const POST = async (req: NextRequest) => {
   // If user upload file
   else {
     const formData = await req.formData();
-    const body = Object.fromEntries(formData);
-    const file = (body.file as Blob) || null;
-    let buffer: Buffer | null = null;
-    const originalFileName = (body.file as File).name;
-    if (file) {
-      buffer = Buffer.from(await file.arrayBuffer());
-      if (!fs.existsSync(UPLOAD_DIR)) {
-        fs.mkdirSync(UPLOAD_DIR);
-      }
-
-      fs.writeFileSync(
-        path.resolve(UPLOAD_DIR, (body.file as File).name),
-        buffer
-      );
-    } else {
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
       return NextResponse.json(
-        {
-          success: false,
-        },
-        { status: 500 }
+        { success: false, error: "File is required" },
+        { status: 400 }
       );
     }
 
-    // Rename the file to ensure uniqueness
-    const newFileName = `${Date.now()}_${(body.file as File).name}`;
-    fs.renameSync(
-      path.resolve(UPLOAD_DIR, (body.file as File).name),
-      path.resolve(UPLOAD_DIR, newFileName)
-    );
+    const extension = EXTENSIONS[file.type];
+    if (!extension) {
+      return NextResponse.json(
+        { success: false, error: "Unsupported file type" },
+        { status: 415 }
+      );
+    }
 
-    // Convert Node.js Buffer to ArrayBuffer for File constructor
-    const arrayBuffer = buffer!.buffer.slice(
-      buffer!.byteOffset,
-      buffer!.byteOffset + buffer!.byteLength
-    );
-    body.file = new File([arrayBuffer as ArrayBuffer], newFileName, {
-      type: (body.file as File).type,
-    });
+    // The client's filename is only a display label. Never use it in a path:
+    // it can contain "../" and escape the upload directory.
+    const originalFileName = file.name;
+    const newFileName = `${Date.now()}_${randomUUID()}${extension}`;
+    const filePath = path.join(UPLOAD_DIR, newFileName);
+    fs.writeFileSync(filePath, Buffer.from(await file.arrayBuffer()));
 
     // Save file metadata to the database
     const created = await prisma.source.create({
       data: {
         name: originalFileName,
-        url: path.resolve(UPLOAD_DIR, newFileName),
-        vaultId: vaultId ? parseInt(vaultId) : null, // Ensure vaultId is an integer
+        url: filePath,
+        vaultId,
       },
     });
 
     // Load the file and store it in the vector database
-    let loader;
-    if ((body.file as File).type === "application/pdf") {
-      loader = new PDFLoader(path.resolve(UPLOAD_DIR, newFileName));
-    } else if ((body.file as File).type === "text/plain") {
-      loader = new TextLoader(path.resolve(UPLOAD_DIR, newFileName));
-    } else {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Unsupported file type",
-        },
-        { status: 500 }
-      );
-    }
+    const loader =
+      extension === ".pdf" ? new PDFLoader(filePath) : new TextLoader(filePath);
     const docs = await loader.load();
     if (docs.length === 0) {
       return NextResponse.json(
@@ -205,8 +192,8 @@ export const POST = async (req: NextRequest) => {
         inputs.push(input.pageContent);
         ids.push(`file-${Date.now()}-${i + j}`);
         metadatas.push({
-          source: path.resolve(UPLOAD_DIR, newFileName),
-          vaultId: vaultId ? parseInt(vaultId) : null,
+          source: filePath,
+          vaultId,
           page: input.metadata.loc.pageNumber || 0,
           linesFrom: input.metadata.loc.lines.from || 0,
           linesTo: input.metadata.loc.lines.to || 0,
@@ -237,7 +224,7 @@ export const POST = async (req: NextRequest) => {
       success: true,
       name: originalFileName,
       id: created.id,
-      url: `/uploads/${(body.file as File).name}`,
+      url: `/uploads/${newFileName}`,
     });
   }
 };

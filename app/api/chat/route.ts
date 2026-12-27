@@ -1,7 +1,8 @@
 import { StateGraph } from "@langchain/langgraph";
 import { NextRequest, NextResponse } from "next/server";
 import { getOrCreateCollection } from "@/lib/chroma";
-import { ChatOpenAI } from "@langchain/openai";
+import { createLlm } from "@/lib/llm";
+import { requireVault } from "@/lib/auth";
 import { z } from "zod";
 import { tool } from "@langchain/core/tools";
 import {
@@ -27,19 +28,9 @@ const queryCache = new LRUCache<string, any>({
 export const POST = async (req: NextRequest) => {
   console.log("Chat request received");
   try {
-    const { OPENROUTER_API_KEY, OPENROUTER_MODEL } = process.env;
-    const llm = new ChatOpenAI({
-      model: OPENROUTER_MODEL,
-      apiKey: OPENROUTER_API_KEY,
-      temperature: 1.0,
-      timeout: 120000,
-      configuration: {
-        baseURL: "https://openrouter.ai/api/v1",
-      },
-    });
-
-    const { messages, vaultId } = await req.json();
-    console.log(vaultId);
+    const { messages, vaultId: rawVaultId } = await req.json();
+    const { vaultId, denied } = await requireVault(rawVaultId);
+    if (denied) return denied;
 
     const collection = await getOrCreateCollection("source-embeddings");
     const retrieveSchema = z.object({ query: z.string() });
@@ -54,7 +45,7 @@ export const POST = async (req: NextRequest) => {
         const result = await collection.query({
           queryTexts: [query],
           nResults: 3,
-          where: vaultId ? { vaultId: parseInt(String(vaultId)) } : undefined,
+          where: { vaultId },
           include: ["documents", "metadatas"],
         });
 
@@ -91,7 +82,9 @@ export const POST = async (req: NextRequest) => {
       }
     );
 
-    const llmWithTools = llm.bindTools([retrieve]);
+    // Separate instances: bindTools() mutates the client it is called on.
+    const llm = createLlm(1.0);
+    const llmWithTools = createLlm(1.0).bindTools([retrieve]);
 
     async function queryOrRespond(state: typeof MessagesAnnotation.State) {
       const systemMessage = new SystemMessage(queryOrRespondSystemPrompt);
@@ -162,7 +155,9 @@ export const POST = async (req: NextRequest) => {
       async start(controller) {
         try {
           for await (const [chunk, metadata] of eventStream as any) {
-            if ((metadata as any)?.langgraph_node !== "generate") continue;
+            // Replies come from "generate" (after a search) or directly from
+            // "queryOrRespond"; only raw tool output must stay hidden.
+            if ((metadata as any)?.langgraph_node === "tools") continue;
             const content =
               typeof (chunk as any).content === "string"
                 ? (chunk as any).content

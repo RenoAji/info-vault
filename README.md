@@ -45,6 +45,13 @@ Environment Variable.
 DATABASE_URL="YOUR DATABASE URL"
 AUTH_SECRET="YOUR SECRET KEY"
 NEXTAUTH_URL="http://localhost:3000" # Your app url
+
+# AI provider, option 1: 9router / OmniRoute gateway (used when NINEROUTER_URL is set)
+NINEROUTER_URL="http://localhost:20128"
+NINEROUTER_MODEL="YOUR MODEL"
+NINEROUTER_KEY="" # Optional
+
+# AI provider, option 2: OpenRouter
 OPENROUTER_API_KEY="YOUR OPENROUTER API KEY"
 OPENROUTER_MODEL="z-ai/glm-4.5-air:free" # Or any other model you choose
 ```

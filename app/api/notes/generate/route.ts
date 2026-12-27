@@ -1,17 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateNote } from "@/lib/services/generate-note";
+import { requireVault } from "@/lib/auth";
 
 export const GET = async (req: NextRequest) => {
   console.log("Notes generation request received");
-  const vaultId = req.nextUrl.searchParams.get("vaultId");
-
-  // Validate vaultId
-  if (!vaultId || isNaN(parseInt(vaultId))) {
-    return NextResponse.json(
-      { success: false, error: "Valid vaultId is required" },
-      { status: 400 }
-    );
-  }
+  const { vaultId, denied } = await requireVault(
+    req.nextUrl.searchParams.get("vaultId")
+  );
+  if (denied) return denied;
 
   // Generate note
   const res = await generateNote(vaultId);
