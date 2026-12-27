@@ -1,8 +1,8 @@
 import prisma from "@/lib/prisma";
+import { requireVault } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { generateNote } from "@/lib/services/generate-note";
-import { HumanMessage } from "@langchain/core/messages";
-import { ChatOpenAI } from "@langchain/openai";
+import { createLlm } from "@/lib/llm";
 import { PromptTemplate } from "@langchain/core/prompts";
 import { JsonOutputParser } from "@langchain/core/output_parsers";
 import { LRUCache } from "lru-cache";
@@ -16,16 +16,11 @@ const mapCache = new LRUCache<string, any>({
 export const GET = async (req: NextRequest) => {
   console.log("Mind map generation request received");
   try {
-    // Validate vaultId
-    const vaultId = req.nextUrl.searchParams.get("vaultId");
-    if (!vaultId || isNaN(parseInt(vaultId))) {
-      return NextResponse.json(
-        { success: false, error: "Valid vaultId is required" },
-        { status: 400 }
-      );
-    }
+    const { vaultId: vaultIdInt, denied } = await requireVault(
+      req.nextUrl.searchParams.get("vaultId")
+    );
+    if (denied) return denied;
 
-    const vaultIdInt = parseInt(vaultId);
     let note;
 
     // Fetch existing note from database
@@ -62,15 +57,6 @@ export const GET = async (req: NextRequest) => {
       );
     }
 
-    // Validate environment variables
-    const { OPENROUTER_API_KEY, OPENROUTER_MODEL } = process.env;
-    if (!OPENROUTER_API_KEY) {
-      return NextResponse.json(
-        { success: false, error: "OpenRouter API key not configured" },
-        { status: 500 }
-      );
-    }
-
     const noteHash = crypto.createHash("sha1").update(note).digest("hex");
     const cacheKey = `map:${vaultIdInt}:${noteHash}`;
     if (mapCache.has(cacheKey)) {
@@ -87,16 +73,7 @@ export const GET = async (req: NextRequest) => {
       return NextResponse.json({ success: true, mindMap: cached });
     }
 
-    // Initialize LLM
-    const llm = new ChatOpenAI({
-      model: OPENROUTER_MODEL || "openai/gpt-3.5-turbo",
-      apiKey: OPENROUTER_API_KEY,
-      temperature: 0.7,
-      timeout: 120000,
-      configuration: {
-        baseURL: "https://openrouter.ai/api/v1",
-      },
-    });
+    const llm = createLlm(0.7);
 
     const prompt =
       PromptTemplate.fromTemplate(`Analyze the following notes and convert them into a hierarchical mind map in JSON format.

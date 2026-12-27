@@ -1,26 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
-
-// Example: Extract user ID from request (assuming JWT in Authorization header)
-async function getUserIdFromRequest() {
-  const session = await getServerSession(authOptions);
-  if (session?.user?.id) {
-    return parseInt(session.user.id); // Convert string ID to number if needed
-  }
-  return null;
-}
+import { getUserId } from "@/lib/auth";
 
 export async function GET(req: NextRequest) {
-  const userId = await getUserIdFromRequest(); // Make sure to await here
+  const userId = await getUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const vaults = await prisma.vault.findMany({
     where: {
       ownerId: {
-        equals: await userId,
+        equals: userId,
       },
     },
   });
@@ -28,7 +18,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const userId = getUserIdFromRequest();
+  const userId = await getUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -36,7 +26,7 @@ export async function POST(req: NextRequest) {
 
   const vault = await prisma.vault.create({
     data: {
-      ownerId: await userId,
+      ownerId: userId,
       name: name,
       description: description,
       createdAt: new Date(),

@@ -5,7 +5,7 @@ import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { TextLoader } from "langchain/document_loaders/fs/text";
 import { TokenTextSplitter } from "@langchain/textsplitters";
 import { Document } from "@langchain/core/documents";
-import { ChatOpenAI } from "@langchain/openai";
+import { createLlm } from "@/lib/llm";
 import { LRUCache } from "lru-cache";
 
 const noteCache = new LRUCache<string, string>({
@@ -36,15 +36,6 @@ export const generateNote = async (
   options?: { force?: boolean }
 ): Promise<GenerateNoteResult> => {
   try {
-    // Validate environment variables
-    const { OPENROUTER_API_KEY, OPENROUTER_MODEL } = process.env;
-    if (!OPENROUTER_API_KEY) {
-      return {
-        success: false,
-        error: "OPENROUTER_API_KEY is not set",
-      };
-    }
-
     // Validate vaultId
     if (!vaultId || isNaN(parseInt(String(vaultId)))) {
       return {
@@ -66,15 +57,7 @@ export const generateNote = async (
 
     const vaultIdInt: number = parseInt(String(vaultId));
 
-    const llm = new ChatOpenAI({
-      model: OPENROUTER_MODEL || "deepseek/deepseek-r1-0528-qwen3-8b:free",
-      apiKey: OPENROUTER_API_KEY,
-      temperature: 1.0,
-      timeout: 120000,
-      configuration: {
-        baseURL: "https://openrouter.ai/api/v1",
-      },
-    });
+    const llm = createLlm(1.0);
 
     // Fetch sources
     console.log("Fetching sources for vaultId:", vaultId);
