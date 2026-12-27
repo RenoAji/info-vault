@@ -92,36 +92,42 @@ export default function VaultPage() {
   }, []);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      setUploadLoading(true);
-      const formData = new FormData();
-      Object.values(e.target.files).forEach((file) => {
-        formData.append("file", file);
-      });
+    const input = e.target;
+    const files = Array.from(input.files ?? []);
+    if (files.length === 0) return;
 
-      //formData.append("vaultId", vaultId as string);
+    setUploadLoading(true);
+    const failed: string[] = [];
+
+    // The API takes one file per request
+    for (const file of files) {
+      const formData = new FormData();
+      formData.append("file", file);
 
       try {
         const response = await fetch(`/api/source/?vaultId=${vaultId}`, {
           method: "POST",
           body: formData,
         });
-
         const result = await response.json();
-        console.log("Upload result:", result);
-        if (result.success == true) {
-          alert("Upload ok : " + result.name);
-          setUploadedFiles([...uploadedFiles, result]);
+        if (result.success) {
+          setUploadedFiles((prev) => [...prev, result]);
         } else {
-          alert("Upload failed");
+          failed.push(`${file.name}: ${result.error || "Upload failed"}`);
         }
       } catch (error) {
         console.error("Upload error:", error);
-        alert("Upload failed");
-      } finally {
-        setUploadLoading(false);
+        failed.push(`${file.name}: Upload failed`);
       }
     }
+
+    input.value = ""; // Lets the same file be picked again
+    setUploadLoading(false);
+
+    const uploaded = files.length - failed.length;
+    alert(
+      [`Uploaded ${uploaded} of ${files.length} file(s).`, ...failed].join("\n")
+    );
   };
 
   const handleUploadClick = () => {
@@ -337,6 +343,7 @@ export default function VaultPage() {
             <input
               type="file"
               multiple
+              accept=".pdf,.txt"
               ref={fileInputRef}
               className="hidden"
               onChange={handleFileChange}

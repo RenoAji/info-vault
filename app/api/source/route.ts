@@ -4,13 +4,13 @@ import fs from "fs";
 import { randomUUID } from "crypto";
 import prisma from "@/lib/prisma";
 import { requireVault } from "@/lib/auth";
+import { UPLOAD_DIR } from "@/lib/uploads";
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { TextLoader } from "langchain/document_loaders/fs/text";
 import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
 
 import { getOrCreateCollection } from "@/lib/chroma";
 
-const UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
 const EXTENSIONS: Record<string, string> = {
   "application/pdf": ".pdf",
   "text/plain": ".txt",
